@@ -1,6 +1,6 @@
 import {
   Card, Table, Tag, Segmented, Select, Space, Button, Modal,
-  Input, App as AntdApp, Tooltip,
+  Input, App as AntdApp, Tooltip, Checkbox,
 } from 'antd'
 import {
   WhatsAppOutlined, EyeOutlined, FileExcelOutlined, FilePdfOutlined, DeleteOutlined, SearchOutlined,
@@ -11,6 +11,7 @@ import {
   useSubscriptionsQuery, useDeleteSubscriptionMutation, useRoutesQuery, useUniversitiesQuery, useUsersQuery,
   usePublicPickupPointsQuery,
   useMarkSubscriptionNotifiedMutation, useClearSubscriptionNotifiedMutation, useExtendSubscriptionMutation,
+  useSetSurchargeMutation,
   useMissingSeatsQuery, useFillSeatsMutation,
 } from '../app/api'
 import { dedupePickups } from '../app/validators'
@@ -57,11 +58,12 @@ function buildWhatsApp(r: any) {
 }
 
 function downloadCSV(rows: any[]) {
-  const head = ['الطالب', 'الهاتف', 'النوع', 'خط السير', 'الوجهة', 'الجامعة', 'المركز', 'نقطة الالتقاط', 'المبلغ', 'طريقة الدفع', 'الحالة']
+  const head = ['الطالب', 'الهاتف', 'النوع', 'خط السير', 'الوجهة', 'الجامعة', 'المركز', 'نقطة الالتقاط', 'المبلغ', 'طريقة الدفع', 'الحالة', 'الزيادة المقررة']
   const body = rows.map((r) => [
     r.student_name, r.student_phone, r.type_display, r.route_name, r.destination_name,
     r.university_name, r.pickup_center_display || '', r.pickup_name || '',
     Number(r.amount || 0), r.method_name || '', r.status_display,
+    r.subscription_type === 'term' ? (r.surcharge_paid ? 'دفع' : 'لم يدفع') : '',
   ])
   const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`
   const csv = '﻿' + [head, ...body].map((row) => row.map(esc).join(',')).join('\r\n')
@@ -106,6 +108,7 @@ export default function Subscriptions() {
   const [type, setType] = useState('all')
   // For the daily family: filter by direction (ذهاب/عودة/ذهاب وعودة). 'all' = كل اليومي.
   const [dailyDir, setDailyDir] = useState('all')
+  const [surcharge, setSurcharge] = useState<string>()
   const [route, setRoute] = useState<number>()
   const [university, setUniversity] = useState<number>()
   const [status, setStatus] = useState<string>()
@@ -129,6 +132,8 @@ export default function Subscriptions() {
 
   const params: any = { route, university, status, center, pickup_point: pickup, ordering, search: search || undefined, page_size: 1000 }
   if (type !== 'all') params.subscription_type = (type === 'daily' && dailyDir !== 'all') ? dailyDir : type
+  // «الزيادة المقررة» belongs to term subscriptions only.
+  if (type === 'term' && surcharge) params.surcharge_paid = surcharge === 'paid'
   const { data, isFetching } = useSubscriptionsQuery(params)
   const rows = data?.results || []
 
@@ -157,6 +162,13 @@ export default function Subscriptions() {
   const [del] = useDeleteSubscriptionMutation()
   const [markNotified] = useMarkSubscriptionNotifiedMutation()
   const [extendSub] = useExtendSubscriptionMutation()
+  const [setSurchargePaid, { isLoading: savingSurcharge }] = useSetSurchargeMutation()
+  const toggleSurcharge = async (r: any, paid: boolean) => {
+    try {
+      await setSurchargePaid({ id: r.id, paid }).unwrap()
+      message.success(paid ? `تم تسجيل دفع الزيادة — ${r.student_name}` : `تم إلغاء تسجيل الدفع — ${r.student_name}`)
+    } catch (e: any) { message.error(e?.data?.detail || 'تعذّر الحفظ') }
+  }
   const extend = (r: any) => modal.confirm({
     title: 'تمديد الاشتراك الشهري ٣٠ يوماً؟',
     content: `${r.student_name} — ${r.status === 'expired' ? 'الاشتراك منتهي وسيُعاد فتحه ويُخصَّص له مقعد من جديد.' : `ينتهي حالياً يوم ${r.valid_until || '—'}.`} تأكد من استلام الدفع أولاً.`,
@@ -252,6 +264,10 @@ export default function Subscriptions() {
         <Segmented value={type} onChange={(v) => { setType(v as string); if (v !== 'daily') setDailyDir('all') }}
           options={[{ value: 'all', label: 'الكل' }, { value: 'term', label: 'ترم' },
             { value: 'monthly', label: 'شهري' }, { value: 'daily', label: 'يومي' }]} />
+        {type === 'term' && (
+          <Select placeholder="الزيادة المقررة" allowClear style={{ width: 170 }} value={surcharge} onChange={setSurcharge}
+            options={[{ value: 'unpaid', label: 'لم يدفع الزيادة' }, { value: 'paid', label: 'دفع الزيادة' }]} />
+        )}
         {type === 'daily' && (
           <Segmented value={dailyDir} onChange={(v) => setDailyDir(v as string)}
             options={[{ value: 'all', label: 'كل اليومي' }, { value: 'daily_go', label: 'ذهاب فقط' },
@@ -275,7 +291,7 @@ export default function Subscriptions() {
       </Space>
 
       <Table
-        rowKey="id" loading={isFetching} scroll={{ x: 1670 }} dataSource={rows} tableLayout="fixed"
+        rowKey="id" loading={isFetching} scroll={{ x: 1800 }} dataSource={rows} tableLayout="fixed"
         pagination={{ pageSize: 20, showSizeChanger: true }}
         rowClassName={(r: any) => (r.whatsapp_notified_at ? 'sub-row-notified' : '')}
         columns={[
@@ -288,6 +304,18 @@ export default function Subscriptions() {
               </div>
             ),
           },
+          ...(type === 'term' || type === 'all' ? [{
+            title: 'دفع الزيادة', dataIndex: 'surcharge_paid', width: 130, align: 'center' as const,
+            render: (v: boolean, r: any) => r.subscription_type !== 'term' ? <span style={{ color: '#cbd5e1' }}>—</span> : (
+              <Tooltip title={v
+                ? `دفع الزيادة المقررة${r.surcharge_paid_at ? ` — سُجّل ${dayjs(r.surcharge_paid_at).format('YYYY-MM-DD HH:mm')}` : ''}`
+                : 'علّم هنا لما الطالب يدفع الزيادة المقررة — الرسالة تتوقف عن الظهور له'}>
+                <Checkbox checked={!!v} disabled={savingSurcharge} onChange={(e) => toggleSurcharge(r, e.target.checked)}>
+                  {v ? <span style={{ color: '#16a34a', fontWeight: 700 }}>دفع</span> : <span style={{ color: '#94a3b8' }}>لم يدفع</span>}
+                </Checkbox>
+              </Tooltip>
+            ),
+          }] : []),
           { title: 'الهاتف', dataIndex: 'student_phone', width: 130 },
           { title: 'النوع', dataIndex: 'type_display', width: 160,
             render: (v) => <Tag color="cyan" style={{ whiteSpace: 'normal', display: 'inline-block' }}>{v}</Tag> },

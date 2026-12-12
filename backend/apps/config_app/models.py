@@ -355,6 +355,10 @@ class CompanySettings(models.Model):
         ),
     )
 
+    # A pop-up for running TERM subscribers only (e.g. a price increase) — shown
+    # until the admin ticks «دفع الزيادة» on their subscription, or turns it off.
+    term_notice_active = models.BooleanField(default=False, verbose_name=_('رسالة مشتركي الترم مفعّلة'))
+    term_notice_text = models.TextField(blank=True, verbose_name=_('نص رسالة مشتركي الترم'))
     term_end_date = models.DateField(
         null=True, blank=True, verbose_name=_('تاريخ نهاية الترم'),
         help_text=_('آخر يوم ركوب لاشتراكات الترم؛ في اليوم التالي تُقفل تلقائياً ويُحرَّر مقعدها. '

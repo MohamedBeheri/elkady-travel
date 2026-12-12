@@ -1,4 +1,5 @@
-import { Card, Col, Row, Progress, Table, Tag, Switch, Space, TimePicker, DatePicker, App as AntdApp } from 'antd'
+import { Card, Col, Row, Progress, Table, Tag, Switch, Space, TimePicker, DatePicker, Input, Button, App as AntdApp } from 'antd'
+import { useEffect, useState } from 'react'
 import dayjs from 'dayjs'
 import {
   TeamOutlined, ClockCircleOutlined, DollarOutlined, CarOutlined,
@@ -8,7 +9,7 @@ import {
 import { CarOutlined as CarIcon, ToolOutlined, IdcardOutlined, ApartmentOutlined } from '@ant-design/icons'
 import {
   useDashboardQuery, useDashboardChartsQuery, useFleetDashboardQuery,
-  useCompanyQuery, useSaveCompanyMutation,
+  useCompanyQuery, useSaveCompanyMutation, useTermNoticeQuery,
 } from '../app/api'
 import { useAppSelector } from '../app/store'
 import { Donut, BarList, LineChart } from '../components/Charts'
@@ -110,6 +111,48 @@ function AttendanceLockCard() {
   )
 }
 
+/* A pop-up shown to running TERM subscribers only (e.g. a price increase),
+   until the admin ticks «دفع الزيادة» on their subscription or switches it off. */
+function TermNoticeCard() {
+  const { message } = AntdApp.useApp()
+  const { data: company } = useCompanyQuery()
+  const { data: notice } = useTermNoticeQuery()
+  const [save, { isLoading }] = useSaveCompanyMutation()
+  const [text, setText] = useState('')
+  useEffect(() => { setText(company?.term_notice_text || '') }, [company?.term_notice_text])
+  const on = !!company?.term_notice_active
+  const dirty = text !== (company?.term_notice_text || '')
+  const toggle = async (v: boolean) => {
+    if (v && !text.trim()) { message.error('اكتب نص الرسالة أولاً'); return }
+    try {
+      await save({ term_notice_active: v, term_notice_text: text }).unwrap()
+      message.success(v ? 'الرسالة تظهر الآن لمشتركي الترم الذين لم يدفعوا الزيادة' : 'تم إيقاف الرسالة')
+    } catch { message.error('تعذّر الحفظ') }
+  }
+  const saveText = async () => {
+    try { await save({ term_notice_text: text }).unwrap(); message.success('تم حفظ نص الرسالة') }
+    catch { message.error('تعذّر الحفظ') }
+  }
+  return (
+    <Card size="small" style={{ marginBottom: 14 }}
+      title={<span>📢 <b>رسالة منبثقة لمشتركي الترم فقط</b></span>}
+      extra={<Space>
+        {notice && <Tag color="blue">دفع الزيادة: {notice.paid} من {notice.paid + notice.unpaid}</Tag>}
+        <Switch checked={on} loading={isLoading} onChange={toggle} checkedChildren="تظهر" unCheckedChildren="متوقفة" />
+      </Space>}>
+      <Input.TextArea rows={4} value={text} onChange={(e) => setText(e.target.value)} maxLength={1000}
+        placeholder="نص الرسالة التي تظهر لمشتركي الترم…" />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
+        <Button type="primary" disabled={!dirty} loading={isLoading} onClick={saveText}>حفظ النص</Button>
+        <span style={{ color: '#64748b', fontSize: 12 }}>
+          تظهر لكل طالب اشتراكه الترم مؤكد ولم يُعلَّم له «دفع الزيادة» — مرة في كل دخول للموقع.
+          علّم من دفع من صفحة «الطلاب والاشتراكات» ← ترم ← عمود «دفع الزيادة».
+        </span>
+      </div>
+    </Card>
+  )
+}
+
 function Section({ title, children }: any) {
   return <div style={{ marginBottom: 20 }}>
     <div className="sec-head">{title}</div>
@@ -165,6 +208,7 @@ export default function Dashboard() {
 
       <BookingTogglesCard />
       <AttendanceLockCard />
+      <TermNoticeCard />
 
       <Section title="الطلاب">
         <Kpi title="إجمالي الطلاب" value={s?.total ?? 0} icon={<TeamOutlined />} color={NAVY} />

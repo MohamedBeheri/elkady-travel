@@ -270,6 +270,13 @@ export const api = createApi({
       query: ({ id, ...body }) => ({ url: `bookings/subscriptions/${id}/reject/`, method: 'POST', body }),
       invalidatesTags: ['Subscription', 'Dashboard'],
     }),
+    termNotice: b.query<any, void>({
+      query: () => 'bookings/subscriptions/term-notice/', providesTags: ['Subscription', 'Company'],
+    }),
+    setSurcharge: b.mutation<any, { id: number; paid: boolean }>({
+      query: ({ id, ...body }) => ({ url: `bookings/subscriptions/${id}/set-surcharge/`, method: 'POST', body }),
+      invalidatesTags: ['Subscription'],
+    }),
     extendSubscription: b.mutation<any, number>({
       query: (id) => ({ url: `bookings/subscriptions/${id}/extend/`, method: 'POST' }),
       invalidatesTags: ['Subscription', 'Ticket', 'Dashboard'],
@@ -547,6 +554,7 @@ export const {
   useMissingSeatsQuery, useFillSeatsMutation,
   usePaymentQueueQuery, useApproveSubscriptionMutation, useRejectSubscriptionMutation,
   useMarkSubscriptionNotifiedMutation, useClearSubscriptionNotifiedMutation, useExtendSubscriptionMutation,
+  useTermNoticeQuery, useSetSurchargeMutation,
   useDailyTripsQuery, useTripBoardQuery, useTripPassengersQuery, useDayManifestQuery, useRunAllocationMutation,
   useDeleteEmptyTripMutation, useSetTripCapacityMutation, useReturnSlotAvailabilityQuery,
   useReturnCapacitiesQuery, useSaveReturnCapacityMutation, useDeleteReturnCapacityMutation,

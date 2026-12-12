@@ -20,7 +20,7 @@ class SubscriptionFilter(django_filters.FilterSet):
 
     class Meta:
         model = Subscription
-        fields = ['status', 'subscription_type', 'route', 'university', 'student', 'pickup_point']
+        fields = ['status', 'subscription_type', 'route', 'university', 'student', 'pickup_point', 'surcharge_paid']
 
     def filter_subscription_type(self, queryset, name, value):
         if value == 'daily':
@@ -247,6 +247,43 @@ class SubscriptionViewSet(viewsets.ModelViewSet):
         data = SubscriptionSerializer(sub).data
         data['seat_warning'] = warning
         return Response(data)
+
+    @action(detail=True, methods=['post'], url_path='set-surcharge')
+    def set_surcharge(self, request, pk=None):
+        """Admin ticks (or unticks) that a term subscriber paid the announced
+        increase — a paid subscriber stops seeing the notice."""
+        if request.user.role not in STAFF_ROLES:
+            return Response(status=403)
+        sub = self.get_object()
+        if sub.subscription_type != 'term':
+            return Response({'detail': 'الزيادة المقررة تخص اشتراكات الترم فقط'}, status=400)
+        paid = request.data.get('paid') in (True, 'true', 'True', 1, '1')
+        from django.utils import timezone
+        sub.surcharge_paid = paid
+        sub.surcharge_paid_at = timezone.now() if paid else None
+        sub.surcharge_paid_by = request.user if paid else None
+        sub.save(update_fields=['surcharge_paid', 'surcharge_paid_at', 'surcharge_paid_by', 'updated_at'])
+        from apps.fleet.models import audit
+        audit(request.user, 'update', 'subscription_surcharge', sub.id,
+              summary=f'{sub.student.full_name or sub.student.username}: '
+                      f'{"دفع الزيادة المقررة" if paid else "إلغاء تسجيل دفع الزيادة"}')
+        return Response(SubscriptionSerializer(sub).data)
+
+    @action(detail=False, methods=['get'], url_path='term-notice')
+    def term_notice(self, request):
+        """The announcement for running term subscribers. A student gets it
+        while it is on and they hold a confirmed term subscription whose
+        increase is not ticked as paid; staff get the paid / unpaid counts."""
+        cs = CompanySettings.load()
+        text = (cs.term_notice_text or '').strip()
+        on = bool(cs.term_notice_active and text)
+        term = Subscription.objects.filter(subscription_type='term', status=Subscription.Status.CONFIRMED)
+        if request.user.role in STAFF_ROLES:
+            return Response({'active': on, 'text': text, 'show': False,
+                             'paid': term.filter(surcharge_paid=True).count(),
+                             'unpaid': term.filter(surcharge_paid=False).count()})
+        owes = on and term.filter(student=request.user, surcharge_paid=False).exists()
+        return Response({'show': owes, 'text': text if owes else ''})
 
     @action(detail=True, methods=['post'], url_path='mark-notified')
     def mark_notified(self, request, pk=None):

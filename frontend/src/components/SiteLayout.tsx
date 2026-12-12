@@ -1,4 +1,5 @@
-import { Button, Dropdown, Grid } from 'antd'
+import { Button, Dropdown, Grid, Modal } from 'antd'
+import { useEffect, useState } from 'react'
 import {
   LoginOutlined, UserAddOutlined, UserOutlined, LogoutOutlined, MenuOutlined,
   HomeOutlined, CarOutlined, QrcodeOutlined, ScheduleOutlined,
@@ -8,6 +9,36 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import KaffoCredit from './KaffoCredit'
 import { useAppDispatch, useAppSelector } from '../app/store'
 import { logout } from '../app/authSlice'
+import { useTermNoticeQuery } from '../app/api'
+
+/* The company's announcement for running TERM subscribers (e.g. a price
+   increase). It opens on every visit — once per browser session — until the
+   admin ticks «دفع الزيادة» on the student's subscription or turns it off. */
+function TermNotice({ userId }: { userId: number }) {
+  const { data } = useTermNoticeQuery()
+  const key = `term-notice-seen:${userId}:${data?.text || ''}`
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!data?.show) { setOpen(false); return }
+    let seen = false
+    try { seen = sessionStorage.getItem(key) === '1' } catch { /* private mode */ }
+    setOpen(!seen)
+  }, [data?.show, key])
+  const close = () => {
+    try { sessionStorage.setItem(key, '1') } catch { /* private mode */ }
+    setOpen(false)
+  }
+  return (
+    <Modal open={open} onCancel={close} centered closable maskClosable={false}
+      title={<span style={{ color: '#0B2E5E', fontWeight: 800 }}>📢 تنبيه هام لمشتركي الترم</span>}
+      footer={<Button type="primary" size="large" block onClick={close}>تم الاطلاع</Button>}>
+      <div style={{ whiteSpace: 'pre-line', fontSize: 16, lineHeight: 2, fontWeight: 600, color: '#0f172a',
+        background: '#fff6ee', border: '1px solid #f3c896', borderRadius: 12, padding: '14px 16px' }}>
+        {data?.text}
+      </div>
+    </Modal>
+  )
+}
 
 const STUDENT_NAV = [
   { to: '/', label: 'احجز رحلتك', icon: <CarOutlined /> },
@@ -87,6 +118,8 @@ export default function SiteLayout() {
           )}
         </div>
       </header>
+
+      {isStudent && user?.id && <TermNotice userId={user.id} />}
 
       <main style={{ flex: 1, maxWidth: 1180, width: '100%', margin: '0 auto', padding: '18px 16px 40px' }}>
         <Outlet />

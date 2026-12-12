@@ -120,4 +120,5 @@ class CompanySettingsSerializer(serializers.ModelSerializer):
             'id', 'name', 'tagline', 'phone', 'logo',
             'booking_term_open', 'booking_monthly_open', 'booking_daily_open',
             'daily_booking_cutoff_time', 'attendance_lock_time', 'term_end_date',
+            'term_notice_active', 'term_notice_text',
         ]

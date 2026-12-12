@@ -201,3 +201,81 @@ class TermExpiryTests(MonthlyExpiryTests):
     test_first_request_of_the_day_closes_ended_subscriptions = test_admin_extend_reopens_with_seats = None
     test_cannot_confirm_attendance_after_end_date = test_no_free_booking_beyond_end_date = None
     test_expired_student_cannot_book_on_the_subscription = None
+
+
+class TermNoticeTests(APITestCase):
+    """The price-increase pop-up reaches running term subscribers only, and
+    stops for each one the moment the admin ticks that they paid."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('seed_demo', verbosity=0)
+
+    def setUp(self):
+        cs = CompanySettings.load()
+        cs.booking_term_open = cs.booking_monthly_open = True
+        cs.term_end_date = timezone.localdate() + timedelta(days=40)
+        cs.term_notice_active = True
+        cs.term_notice_text = 'زيادة ٥٠٠ جنيه'
+        cs.save()
+        self.admin = User.objects.filter(role='admin').first()
+        cap = SeatCapacity.objects.select_related('route').first()
+        self.route = cap.route
+        self.uni = University.objects.first()
+        self.pp = PickupPoint.objects.filter(route=self.route).first()
+
+    def _student(self, name, plan=None, approve=True):
+        s = User.objects.create_user(username=name, password='x', role='student', full_name=name, university=self.uni)
+        if plan:
+            self.client.force_authenticate(s)
+            sub_id = self.client.post('/api/bookings/subscriptions/', {
+                'subscription_type': plan, 'route': self.route.id, 'university': self.uni.id,
+                'pickup_point': self.pp.id}, format='json').json()['id']
+            self.client.post(f'/api/bookings/subscriptions/{sub_id}/submit-payment/')
+            if approve:
+                self.client.force_authenticate(self.admin)
+                self.client.post(f'/api/bookings/subscriptions/{sub_id}/approve/')
+            s.sub_id = sub_id
+        return s
+
+    def _notice(self, user):
+        self.client.force_authenticate(user)
+        return self.client.get('/api/bookings/subscriptions/term-notice/').json()
+
+    def test_only_running_term_subscribers_see_it(self):
+        term = self._student('t1', 'term')
+        self.assertEqual(self._notice(term), {'show': True, 'text': 'زيادة ٥٠٠ جنيه'})
+        for other in (self._student('m1', 'monthly'), self._student('n1'),
+                      self._student('t2', 'term', approve=False)):
+            self.assertEqual(self._notice(other), {'show': False, 'text': ''})
+
+    def test_tick_paid_stops_it_and_untick_brings_it_back(self):
+        term = self._student('t3', 'term')
+        url = f'/api/bookings/subscriptions/{term.sub_id}/set-surcharge/'
+        self.client.force_authenticate(term)
+        self.assertEqual(self.client.post(url, {'paid': True}, format='json').status_code, 403)  # not by the student
+        self.client.force_authenticate(self.admin)
+        r = self.client.post(url, {'paid': True}, format='json')
+        self.assertEqual((r.status_code, r.json()['surcharge_paid']), (200, True))
+        self.assertIsNotNone(r.json()['surcharge_paid_at'])
+        self.assertFalse(self._notice(term)['show'])
+        staff = self._notice(self.admin)
+        self.assertEqual((staff['paid'], staff['unpaid'], staff['show']), (1, 0, False))
+        # the page filter the admin uses
+        rows = self.client.get('/api/bookings/subscriptions/?subscription_type=term&surcharge_paid=false').json()['results']
+        self.assertEqual(rows, [])
+        self.client.post(url, {'paid': False}, format='json')
+        self.assertTrue(self._notice(term)['show'])
+
+    def test_not_for_other_plans_and_off_switch(self):
+        monthly = self._student('m2', 'monthly')
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.post(f'/api/bookings/subscriptions/{monthly.sub_id}/set-surcharge/',
+                                          {'paid': True}, format='json').status_code, 400)
+        term = self._student('t4', 'term')
+        self.client.force_authenticate(self.admin)
+        self.client.patch('/api/config/company/', {'term_notice_active': False}, format='json')
+        self.assertFalse(self._notice(term)['show'])
+        # a student can't edit the notice
+        self.client.force_authenticate(term)
+        self.assertEqual(self.client.patch('/api/config/company/', {'term_notice_text': 'x'}, format='json').status_code, 403)

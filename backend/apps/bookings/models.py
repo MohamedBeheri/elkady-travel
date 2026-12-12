@@ -84,6 +84,14 @@ class Subscription(models.Model):
     # monthly; the day after it, the subscription closes (status EXPIRED) and
     # its standing seats are freed — see services.expire_due_subscriptions.
     valid_until = models.DateField(null=True, blank=True, verbose_name=_('صالح حتى'))
+    # The announced price increase on a running term subscription (see
+    # CompanySettings.term_notice_*): the admin ticks it once the student paid.
+    surcharge_paid = models.BooleanField(default=False, verbose_name=_('دفع الزيادة المقررة'))
+    surcharge_paid_at = models.DateTimeField(null=True, blank=True, verbose_name=_('وقت تسجيل دفع الزيادة'))
+    surcharge_paid_by = models.ForeignKey(
+        'users.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='surcharges_recorded', verbose_name=_('سجّل دفع الزيادة'),
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
